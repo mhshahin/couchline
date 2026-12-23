@@ -18,6 +18,9 @@ cp "$deb" "$work/couchline.deb"
 docker run --rm --platform linux/amd64 -e COUCHLINE_VERSION="$version" \
     -v "$work:/in:ro" -v "$(cd "$out" && pwd):/out" \
     archlinux:base-devel bash -euc '
+        # The download sandbox needs syscalls that containers and x86 emulation
+        # may not allow. This container is thrown away, so do without it.
+        pacman() { command pacman --disable-sandbox "$@"; }
         pacman -Syu --noconfirm --needed >/dev/null
         useradd -m build
         install -d -o build /work && cp /in/* /work/ && chown build /work/*
