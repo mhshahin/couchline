@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "Couchline",
+  "version": "0.1.1",
+  "description": "Keeps a YouTube tab in sync with your partner through the Couchline app.",
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": {
+    "service_worker": "background.js",
+    "scripts": ["background.js"]
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.youtube.com/*", "https://m.youtube.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "Couchline"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "couchline@couchline.local",
+      "strict_min_version": "121.0"
+    }
+  }
+}

@@ -1,0 +1,19 @@
+# Link flags that libwebrtc (via LiveKit's webrtc-sys) needs. Mirrors
+# https://github.com/livekit/rust-sdks/blob/main/.cargo/config.toml.
+# Linux needs no flags here, but its C++ shim must be compiled with clang 21+
+# (set CXX=clang++-21); see the CI workflow.
+
+# libwebrtc is built with the static MSVC runtime (/MT).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+# Load the Objective-C categories inside libwebrtc.a; without -ObjC some of its
+# static initializers abort at startup.
+[target.x86_64-apple-darwin]
+rustflags = ["-C", "link-args=-ObjC"]
+
+[target.aarch64-apple-darwin]
+rustflags = ["-C", "link-args=-ObjC"]

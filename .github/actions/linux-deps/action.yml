@@ -1,0 +1,22 @@
+name: Linux build dependencies
+description: WebKitGTK for Tauri, and clang 21 for LiveKit's webrtc-sys.
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y \
+          libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils \
+          libglib2.0-dev libpulse-dev pkg-config build-essential
+        # libwebrtc.a is built against Chromium's libc++, which needs a recent
+        # clang; GCC would compile the C++ shim but silently break its ABI.
+        wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh
+        sudo bash /tmp/llvm.sh 21
+        sudo apt-get install -y libclang-21-dev
+        {
+          echo "CC=clang-21"
+          echo "CXX=clang++-21"
+          echo "LIBCLANG_PATH=/usr/lib/llvm-21/lib"
+        } >> "$GITHUB_ENV"

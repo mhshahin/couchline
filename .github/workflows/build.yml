@@ -1,0 +1,234 @@
+name: Build and release
+
+# Pushes and pull requests run the checks. A tag such as v1.0.0 builds every
+# installer and the server, uploads them to one draft release, then publishes
+# it. The desktop updater reads releases/latest/download/latest.json and the
+# server installer reads releases/latest/download/couchline-server-*, so both
+# always follow the newest published release.
+#
+# Secrets:
+#   TAURI_SIGNING_PRIVATE_KEY           contents of the minisign key made by
+#                                       `npx tauri signer generate`
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  its password (may be empty)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore: ["browser_extension/**", "docs/**", "*.md"]
+  pull_request:
+    paths: ["desktop/**", "server/**", ".github/workflows/build.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  server-check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: sh -n deploy/install.sh
+
+  desktop-check:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/linux-deps
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+      - run: npm ci
+        working-directory: desktop
+      - run: npx tsc --noEmit && npm run build
+        working-directory: desktop
+      - run: cargo fmt --check
+        working-directory: desktop/src-tauri
+      - run: cargo clippy --all-targets -- -D warnings
+        working-directory: desktop/src-tauri
+      - run: cargo test
+        working-directory: desktop/src-tauri
+
+  draft-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [server-check, desktop-check]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      id: ${{ steps.create.outputs.id }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tag matches the app version
+        run: |
+          app=$(jq -r .version desktop/src-tauri/tauri.conf.json)
+          [ "v$app" = "$GITHUB_REF_NAME" ] || { echo "::error::tag $GITHUB_REF_NAME but tauri.conf.json says $app"; exit 1; }
+      - id: create
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --title "Couchline ${GITHUB_REF_NAME#v}" --generate-notes
+          echo "id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\") | .id")" >> "$GITHUB_OUTPUT"
+
+  server-release:
+    needs: draft-release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Build
+        working-directory: server
+        run: |
+          mkdir -p ../out
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath \
+              -ldflags "-s -w -X main.version=${GITHUB_REF_NAME#v}" -o couchline-server .
+            tar -czf "../out/couchline-server-linux-$arch.tar.gz" couchline-server
+            rm couchline-server
+          done
+          # The installer defaults to this repository, so the tutorial can be a single curl line.
+          sed "s|^COUCHLINE_REPO=\${COUCHLINE_REPO:-}|COUCHLINE_REPO=\${COUCHLINE_REPO:-$GITHUB_REPOSITORY}|" deploy/install.sh > ../out/install.sh
+          grep -q "COUCHLINE_REPO:-$GITHUB_REPOSITORY" ../out/install.sh
+          (cd ../browser_extension && zip -qr ../out/couchline-browser-extension.zip .)
+          cd ../out && sha256sum couchline-server-linux-*.tar.gz install.sh > SHA256SUMS
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" out/*
+
+  desktop-release:
+    needs: draft-release
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: macos-15
+            target: x86_64-apple-darwin
+          - runner: windows-latest
+            target: x86_64-pc-windows-msvc
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - if: runner.os == 'Linux'
+        uses: ./.github/actions/linux-deps
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+          key: ${{ matrix.target }}
+      - run: npm ci
+        working-directory: desktop
+      - uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: desktop
+          releaseId: ${{ needs.draft-release.outputs.id }}
+          tagName: ${{ github.ref_name }}
+          releaseDraft: true
+          updaterJsonPreferNsis: true
+          retryAttempts: 2
+          args: --target ${{ matrix.target }}
+      - if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v7
+        with:
+          name: deb
+          path: desktop/src-tauri/target/${{ matrix.target }}/release/bundle/deb/*.deb
+          if-no-files-found: error
+          retention-days: 1
+
+  # The Arch package is made from the .deb. It gets its own signed entry in
+  # latest.json, which the app asks for when pacman installed it. Runs after
+  # every desktop build because they all write to latest.json too.
+  arch-release:
+    needs: [draft-release, desktop-release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - uses: actions/download-artifact@v8
+        with:
+          name: deb
+          path: deb
+      - run: desktop/packaging/arch/build.sh deb/*.deb out
+      - name: Sign
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          npm ci --prefix desktop
+          desktop/node_modules/.bin/tauri signer sign out/*.pkg.tar.zst > /dev/null
+      - name: Upload and add to latest.json
+        run: |
+          pkg=$(basename out/*.pkg.tar.zst)
+          gh release download "$GITHUB_REF_NAME" --pattern latest.json
+          jq --rawfile sig "out/$pkg.sig" \
+             --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$pkg" \
+             '.platforms["linux-x86_64-pacman"] = {signature: $sig, url: $url}' latest.json > out/latest.json
+          gh release upload "$GITHUB_REF_NAME" --clobber "out/$pkg" "out/$pkg.sig" out/latest.json
+
+  publish:
+    needs: [server-release, desktop-release, arch-release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # A platform missing from latest.json would silently stop getting updates.
+      - name: Every platform is in the update feed
+        run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern latest.json
+          for p in darwin-aarch64 darwin-x86_64 windows-x86_64 linux-x86_64-appimage linux-x86_64-deb linux-x86_64-rpm linux-x86_64-pacman; do
+            jq -e --arg p "$p" '.platforms[$p] | .url and .signature' latest.json > /dev/null || { echo "::error::latest.json has no $p"; exit 1; }
+          done
+      - run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest

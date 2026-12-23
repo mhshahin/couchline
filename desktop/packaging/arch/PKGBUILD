@@ -1,0 +1,25 @@
+# Repackages the .deb from the release build for Arch Linux and Manjaro.
+# Run through build.sh, which sets COUCHLINE_VERSION and provides couchline.deb.
+pkgname=couchline
+pkgver=${COUCHLINE_VERSION:?set by build.sh}
+pkgrel=1
+pkgdesc="Watch together with synced playback and voice"
+arch=(x86_64)
+url="https://github.com/mhshahin/couchline"
+license=(MIT)
+# polkit provides pkexec, which the in-app updater uses to run pacman.
+depends=(webkit2gtk-4.1 gtk3 libpulse polkit hicolor-icon-theme)
+optdepends=('vlc: play files and links in sync'
+            'vlc-plugin-lua: VLC remote control, needed for sync'
+            'vlc-plugin-ffmpeg: play common video formats in VLC')
+options=(!strip !debug)
+source=(couchline.deb LICENSE)
+noextract=(couchline.deb)
+sha256sums=(SKIP SKIP)
+
+package() {
+    bsdtar -xOf couchline.deb 'data.tar*' | bsdtar -xf - -C "$pkgdir"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/couchline/LICENSE"
+    # Tells the app to update through pacman (see src-tauri/src/updates.rs).
+    install -Dm644 /dev/null "$pkgdir/usr/share/couchline/pacman"
+}

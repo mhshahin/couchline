@@ -1,0 +1,52 @@
+[package]
+name = "couchline"
+version = "1.0.0"
+description = "Watch together with synced playback and voice"
+license = "MIT"
+edition = "2024"
+rust-version = "1.90"
+
+[lib]
+# The `_lib` suffix keeps the library name distinct from the binary on Windows
+# (https://github.com/rust-lang/cargo/issues/8519).
+name = "couchline_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-deep-link = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-updater = "2"
+
+livekit = { version = "0.13", default-features = false, features = ["native", "rustls-tls-webpki-roots"] }
+
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "io-util", "process"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "1"
+sha2 = "0.10"
+hex = "0.4"
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+url = "2"
+log = "0.4"
+rand = "0.9"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+
+[profile.release]
+# Size first: https://tauri.app/concept/size/#cargo-configuration
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
