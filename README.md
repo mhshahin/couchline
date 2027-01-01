@@ -117,7 +117,7 @@ The installer opens these ports in UFW or firewalld. If your hosting provider ha
 
 ### Server admin panel
 
-With a release that includes the panel, add `--admin-port 47481` to your install or update command. If you run the binary directly, start it with `-admin-port 47481`. The panel listens on the server's loopback address. Open an SSH tunnel from your computer:
+The installer enables the admin panel on the server's loopback port 47481. Use `--admin-port PORT` to choose another loopback port. If you run the binary directly, start it with `-admin-port 47481`. Open an SSH tunnel from your computer:
 
 ```sh
 ssh -N -L 127.0.0.1:47481:127.0.0.1:47481 YOUR_SSH_HOST
