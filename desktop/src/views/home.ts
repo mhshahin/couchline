@@ -181,23 +181,27 @@ export function homeScreen(settings: Settings): HTMLElement {
         { class: "room-history" },
         h("summary", {}, "Other recent rooms"),
         h(
-          "ul",
-          { class: "list card", "aria-label": "Other recent rooms" },
-          ...olderRooms.map((room) => {
-            const button = h("button", {}, "Rejoin");
-            button.addEventListener("click", () => rejoin(room, button));
-            return h(
-              "li",
-              {},
-              h(
-                "div",
-                { class: "meta" },
-                h("div", { class: "title" }, serverName(room.host)),
-                h("div", { class: "sub" }, `Last joined ${lastJoined(room)} · …${room.room.slice(-6)}`),
-              ),
-              button,
-            );
-          }),
+          "div",
+          { class: "card" },
+          h(
+            "ul",
+            { class: "list", "aria-label": "Other recent rooms" },
+            ...olderRooms.map((room) => {
+              const button = h("button", {}, "Rejoin");
+              button.addEventListener("click", () => rejoin(room, button));
+              return h(
+                "li",
+                {},
+                h(
+                  "div",
+                  { class: "meta" },
+                  h("div", { class: "title" }, serverName(room.host)),
+                  h("div", { class: "sub" }, `Last joined ${lastJoined(room)} · …${room.room.slice(-6)}`),
+                ),
+                button,
+              );
+            }),
+          ),
         ),
       )
     : null;

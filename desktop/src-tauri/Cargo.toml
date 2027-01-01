@@ -1,6 +1,6 @@
 [package]
 name = "couchline"
-version = "1.0.1"
+version = "1.0.2"
 description = "Watch together with synced playback and voice"
 license = "MIT"
 edition = "2024"
