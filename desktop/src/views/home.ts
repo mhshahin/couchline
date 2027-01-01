@@ -1,4 +1,4 @@
-import { api, message, type SavedServer, type Settings } from "../api";
+import { api, message, type RecentRoom, type SavedServer, type Settings } from "../api";
 import { askText, busy, confirmAction, h, icon, mark, toast } from "../dom";
 import { nav, openLink } from "../main";
 import { menuButton } from "../popover";
@@ -49,19 +49,56 @@ function editServer(server: SavedServer): void {
 export function homeScreen(settings: Settings): HTMLElement {
   const serverName = (host: string) => settings.servers.find((s) => s.host === host)?.name ?? host;
 
-  // Join from an invite: the most common way in, so it comes first.
+  const latestRooms = new Map<string, RecentRoom>();
+  const olderRooms: RecentRoom[] = [];
+  for (const room of settings.recent_rooms) {
+    const key = room.host.toLowerCase();
+    if (latestRooms.has(key)) {
+      olderRooms.push(room);
+    } else {
+      latestRooms.set(key, room);
+    }
+  }
+  const lastJoined = (room: RecentRoom) =>
+    new Date(room.last_used * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+  async function rejoin(room: RecentRoom, trigger: HTMLButtonElement): Promise<void> {
+    try {
+      await busy(trigger, "Joining…", () => nav.room(room.host, room.room));
+    } catch (e) {
+      toast(message(e), "error");
+      const refreshed = await api.getSettings().catch(() => undefined);
+      if (refreshed && trigger.isConnected && !refreshed.recent_rooms.some((r) =>
+        r.host.toLowerCase() === room.host.toLowerCase() && r.room === room.room
+      )) {
+        nav.settingsChanged(refreshed);
+      }
+    }
+  }
+
+  async function createRoom(host: string, trigger: HTMLButtonElement): Promise<void> {
+    try {
+      await busy(trigger, "Creating…", async () => {
+        const room = await api.createRoom(host);
+        await nav.room(host, room);
+      });
+    } catch (e) {
+      toast(message(e), "error");
+    }
+  }
+
   const invite = h("input", {
     id: "invite",
     placeholder: "Paste an invite link",
     autocomplete: "off",
     spellcheck: false,
   });
-  const joinButton = h("button", { class: "primary", type: "submit" }, "Join");
+  const joinButton = h("button", { type: "submit" }, "Join");
   const joinError = h("p", { class: "error", role: "alert" });
   const joinForm = h(
     "form",
     { class: "stack" },
-    h("label", { for: "invite" }, "Join a room"),
+    h("label", { for: "invite" }, "Join with a link"),
     h("div", { class: "row" }, h("div", { class: "grow" }, invite), joinButton),
     joinError,
   );
@@ -81,18 +118,17 @@ export function homeScreen(settings: Settings): HTMLElement {
     "ul",
     { class: "list", "aria-label": "Servers" },
     ...settings.servers.map((server) => {
-      const create = h("button", { class: "primary" }, icon("plus"), "New room");
-      create.addEventListener("click", () =>
-        busy(create, "Creating…", async () => {
-          try {
-            const room = await api.createRoom(server.host);
-            await nav.room(server.host, room);
-          } catch (e) {
-            toast(message(e), "error");
-          }
-        }),
+      const latest = latestRooms.get(server.host.toLowerCase());
+      const connect = h("button", { class: "primary" }, latest ? "Rejoin room" : "New room");
+      connect.addEventListener("click", () =>
+        latest ? rejoin(latest, connect) : createRoom(server.host, connect),
       );
       const more = menuButton(`More for ${server.name}`, [
+        ...(latest ? [{
+          label: "New room",
+          icon: "plus" as const,
+          action: () => { if (!connect.disabled) void createRoom(server.host, connect); },
+        }] : []),
         { label: "Edit server", icon: "edit", action: () => editServer(server) },
         {
           label: "Copy server link",
@@ -115,9 +151,14 @@ export function homeScreen(settings: Settings): HTMLElement {
       return h(
         "li",
         {},
-        h("div", { class: "meta" }, h("div", { class: "title" }, server.name), h("div", { class: "sub mono" }, server.host)),
+        h(
+          "div",
+          { class: "meta" },
+          h("div", { class: "title" }, server.name),
+          h("div", { class: latest ? "sub" : "sub mono" }, latest ? `Last joined ${lastJoined(latest)}` : server.host),
+        ),
         more,
-        create,
+        connect,
       );
     }),
   );
@@ -134,29 +175,32 @@ export function homeScreen(settings: Settings): HTMLElement {
     }
   });
 
-  const recent = settings.recent_rooms.length
+  const recent = olderRooms.length
     ? h(
-        "ul",
-        { class: "list", "aria-label": "Recent rooms" },
-        ...settings.recent_rooms.map((r) => {
-          const rejoin = h("button", {}, "Rejoin");
-          rejoin.addEventListener("click", () =>
-            busy(rejoin, "Joining…", () => nav.room(r.host, r.room).catch((e) => toast(message(e), "error"))),
-          );
-          return h(
-            "li",
-            {},
-            h(
-              "div",
-              { class: "meta" },
-              h("div", { class: "title" }, `Room on ${serverName(r.host)}`),
-              h("div", { class: "sub" }, `Last joined ${new Date(r.last_used * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`),
-            ),
-            rejoin,
-          );
-        }),
+        "details",
+        { class: "room-history" },
+        h("summary", {}, "Other recent rooms"),
+        h(
+          "ul",
+          { class: "list card", "aria-label": "Other recent rooms" },
+          ...olderRooms.map((room) => {
+            const button = h("button", {}, "Rejoin");
+            button.addEventListener("click", () => rejoin(room, button));
+            return h(
+              "li",
+              {},
+              h(
+                "div",
+                { class: "meta" },
+                h("div", { class: "title" }, serverName(room.host)),
+                h("div", { class: "sub" }, `Last joined ${lastJoined(room)} · …${room.room.slice(-6)}`),
+              ),
+              button,
+            );
+          }),
+        ),
       )
-    : h("p", { class: "empty" }, "Rooms you join show up here.");
+    : null;
 
   const settingsButton = h("button", { class: "quiet icon", "aria-label": "Settings", title: "Settings" }, icon("gear"));
   settingsButton.addEventListener("click", () => openSettings());
@@ -171,13 +215,13 @@ export function homeScreen(settings: Settings): HTMLElement {
       h("div", { class: "grow" }, h("h1", { tabindex: -1 }, "Couchline"), h("p", { class: "subtitle" }, `Watching as ${settings.name}`)),
       settingsButton,
     ),
-    h("section", { class: "card" }, joinForm),
     h(
       "section",
       { class: "section" },
       h("div", { class: "row" }, h("h2", { class: "grow" }, "Your servers"), addServer),
       h("div", { class: "card" }, servers),
     ),
-    h("section", { class: "section" }, h("h2", {}, "Recent rooms"), h("div", { class: "card" }, recent)),
+    h("section", { class: "card" }, joinForm),
+    ...(recent ? [recent] : []),
   );
 }

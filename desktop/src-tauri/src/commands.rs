@@ -8,8 +8,8 @@ use tauri::{AppHandle, State};
 
 use crate::AppState;
 use crate::links::{self, Link, ServerAddress};
-use crate::net::Api;
-use crate::session::{Member, Session};
+use crate::net::{Api, NetError};
+use crate::session::{Member, Session, SessionError};
 use crate::settings::{SavedServer, Settings};
 
 type Result<T> = std::result::Result<T, String>;
@@ -30,11 +30,13 @@ fn update_settings<T>(
     change: impl FnOnce(&mut Settings) -> T,
 ) -> Result<(T, Settings)> {
     let mut settings = state.settings.lock().map_err(text)?;
-    let value = change(&mut settings);
-    settings
+    let mut updated = settings.clone();
+    let value = change(&mut updated);
+    updated
         .save(&state.settings_path)
         .map_err(|_| "Could not save your settings.".to_owned())?;
-    Ok((value, settings.clone()))
+    *settings = updated.clone();
+    Ok((value, updated))
 }
 
 fn saved_address(state: &AppState, host: &str) -> Result<ServerAddress> {
@@ -309,10 +311,19 @@ pub async fn join_room(
         old.leave().await;
     }
     let audio = platform_audio(&state)?;
-    let session = Session::join(app, address.clone(), room.clone(), &name, audio)
-        .await
-        .map_err(text)?;
-    update_settings(&state, |s| s.touch_room(&address.host, &room, unix_now()))?;
+    let session = match Session::join(app, address.clone(), room.clone(), &name, audio).await {
+        Ok(session) => session,
+        Err(error @ SessionError::Net(NetError::RoomMissing)) => {
+            update_settings(&state, |s| s.forget_room(&address.host, &room))?;
+            return Err(text(error));
+        }
+        Err(error) => return Err(text(error)),
+    };
+    if let Err(error) = update_settings(&state, |s| s.touch_room(&address.host, &room, unix_now()))
+    {
+        session.leave().await;
+        return Err(error);
+    }
     let snapshot = room_state_of(&state, &session);
     *current = Some(session);
     Ok(snapshot)

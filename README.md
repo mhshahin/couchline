@@ -79,6 +79,8 @@ Couchline checks for a new version each time you open it. If there is one, a ban
 2. Create a room, click **Invite** and send the link to your friends privately. Anyone with the link can join.
 3. Pick a file or paste a link. A web or YouTube link opens for everyone in the room. For a local file, each person needs their own copy.
 
+To reuse the same invite after reopening Couchline, choose **Rejoin room** on your server. Older rooms are under **Other recent rooms**. A new room has a new invite. By default, the server removes rooms after about 30 days without a join.
+
 ### YouTube
 
 Each person needs the Couchline browser extension. Download `couchline-browser-extension.zip` from the [latest release](https://github.com/mhshahin/couchline/releases/latest) and unpack it.
@@ -112,6 +114,18 @@ The installer opens these ports in UFW or firewalld. If your hosting provider ha
 | TCP 7881 | Voice, when UDP is blocked |
 | UDP 443 | Voice relay (TURN) |
 | UDP 50000-60000 | Voice |
+
+### Server admin panel
+
+With a release that includes the panel, add `--admin-port 47481` to your install or update command. If you run the binary directly, start it with `-admin-port 47481`. The panel listens on the server's loopback address. Open an SSH tunnel from your computer:
+
+```sh
+ssh -N -L 127.0.0.1:47481:127.0.0.1:47481 YOUR_SSH_HOST
+```
+
+In your browser, open `http://127.0.0.1:47481/` and sign in as `admin`. The server generates the password in `admin-password.txt` inside its data directory. With the standard install, read it on the server with `sudo cat /var/lib/couchline/admin-password.txt`. Keep the admin port off the public network.
+
+The panel shows room usage and the server link. Open **Room invite** to copy a link. Choose **Delete room** to remove a saved room and stop Couchline from issuing new join tokens for it. Current calls can continue, and LiveKit tokens already issued can still be used until they expire.
 
 ## Build from source
 

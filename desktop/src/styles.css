@@ -211,6 +211,15 @@ svg.i-more { stroke-width: 4.5; }
 .list .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list .sub { color: var(--text-2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+.room-history summary {
+  color: var(--text-2);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  padding: var(--s2) 0;
+}
+.room-history[open] summary { margin-bottom: var(--s2); }
+
 .empty { color: var(--text-2); padding: var(--s2) 0; }
 
 /* ---------- Brand ---------- */

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::links::ServerAddress;
 
-const MAX_RECENT: usize = 8;
+const MAX_RECENT_PER_SERVER: usize = 8;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SavedServer {
@@ -112,8 +112,7 @@ impl Settings {
     }
 
     pub fn touch_room(&mut self, host: &str, room: &str, now: u64) {
-        self.recent_rooms
-            .retain(|r| !(r.host == host && r.room == room));
+        self.forget_room(host, room);
         self.recent_rooms.insert(
             0,
             RecentRoom {
@@ -122,7 +121,19 @@ impl Settings {
                 last_used: now,
             },
         );
-        self.recent_rooms.truncate(MAX_RECENT);
+        let mut count = 0;
+        self.recent_rooms.retain(|entry| {
+            if !entry.host.eq_ignore_ascii_case(host) {
+                return true;
+            }
+            count += 1;
+            count <= MAX_RECENT_PER_SERVER
+        });
+    }
+
+    pub fn forget_room(&mut self, host: &str, room: &str) {
+        self.recent_rooms
+            .retain(|r| !(r.host.eq_ignore_ascii_case(host) && r.room == room));
     }
 }
 
@@ -149,6 +160,7 @@ mod tests {
             ..Default::default()
         };
         settings.upsert_server(server("a.example", "A"));
+        settings.touch_room("a.example", "saved-room", 1);
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path), settings);
         std::fs::remove_file(path).unwrap();
@@ -197,13 +209,19 @@ mod tests {
         settings.upsert_server(server("a.example", "New"));
         assert_eq!(settings.servers.len(), 1);
         assert_eq!(settings.servers[0].name, "New");
+        settings.upsert_server(server("b.example", "B"));
+        settings.touch_room("b.example", "room-b", 1);
         for i in 0..12 {
             settings.touch_room("a.example", &format!("room{i}"), i);
         }
         settings.touch_room("a.example", "room5", 99);
-        assert_eq!(settings.recent_rooms.len(), MAX_RECENT);
+        assert_eq!(settings.recent_rooms.len(), MAX_RECENT_PER_SERVER + 1);
         assert_eq!(settings.recent_rooms[0].room, "room5");
+        settings.forget_room("A.example", "room5");
+        assert!(!settings.recent_rooms.iter().any(|r| r.room == "room5"));
         settings.remove_server("a.example");
-        assert!(settings.servers.is_empty() && settings.recent_rooms.is_empty());
+        assert_eq!(settings.servers.len(), 1);
+        assert_eq!(settings.recent_rooms.len(), 1);
+        assert_eq!(settings.recent_rooms[0].room, "room-b");
     }
 }

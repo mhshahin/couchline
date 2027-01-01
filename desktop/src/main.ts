@@ -50,10 +50,10 @@ function mount(screen: HTMLElement, depth: number, dispose?: () => void): void {
 }
 
 export const nav = {
-  async home(): Promise<void> {
+  async home(afterName?: () => Promise<void>): Promise<void> {
     const settings = await api.getSettings();
     if (!settings.name) {
-      mount(onboardingScreen(settings), DEPTH.welcome);
+      mount(onboardingScreen(settings, afterName), DEPTH.welcome);
     } else if (settings.servers.length === 0) {
       mount(onboardingScreen(settings), DEPTH.addServer);
     } else {
@@ -77,8 +77,14 @@ export async function openLink(link: string): Promise<void> {
     if (parsed.kind === "join") {
       const settings = await api.getSettings();
       if (!settings.name) {
-        await nav.home();
-        toast("Add your name, then open the invite again.");
+        await nav.home(async () => {
+          try {
+            await nav.room(parsed.host, parsed.room);
+          } catch (error) {
+            await nav.home();
+            toast(message(error), "error");
+          }
+        });
         return;
       }
       await nav.room(parsed.host, parsed.room);

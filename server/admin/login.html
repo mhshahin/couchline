@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · Couchline admin</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="shell auth-shell">
+    <div class="brand"><span class="couch" aria-hidden="true"><span></span><span></span></span>Couchline</div>
+    <section class="auth-card" aria-labelledby="login-title">
+      <h1 id="login-title">Server sign-in</h1>
+      {{if .}}<p class="notice error" role="alert">{{.}}</p>{{end}}
+      <form class="auth-form" method="post" action="/login">
+        <label for="username">Username</label>
+        <input id="username" name="username" autocomplete="username" value="admin" required>
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button type="submit">Sign in</button>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

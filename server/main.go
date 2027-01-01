@@ -38,6 +38,7 @@ type config struct {
 	Ports       livekitPorts
 	TrustProxy  bool
 	ACMEEmail   string
+	AdminPort   int
 }
 
 func parseFlags(args []string) (config, error) {
@@ -60,6 +61,7 @@ func parseFlags(args []string) (config, error) {
 	fs.IntVar(&c.Ports.TURNUDP, "turn-udp-port", 3478, "TURN/UDP port, 0 to disable (443 gets through most firewalls)")
 	fs.BoolVar(&c.TrustProxy, "trust-proxy", false, "take client IPs from X-Forwarded-For")
 	fs.StringVar(&c.ACMEEmail, "acme-email", "", "email for Let's Encrypt expiry notices")
+	fs.IntVar(&c.AdminPort, "admin-port", 0, "admin panel port on 127.0.0.1; 0 disables it")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		return c, err
@@ -82,6 +84,9 @@ func parseFlags(args []string) (config, error) {
 	}
 	if c.MaxRoomSize < 2 || c.MaxRoomSize > 50 {
 		return c, errors.New("-max-room-size must be between 2 and 50")
+	}
+	if c.AdminPort < 0 || c.AdminPort > 65535 {
+		return c, errors.New("-admin-port must be between 0 and 65535")
 	}
 	// Clients connect to PublicHost, so it carries the port when it is not 443.
 	if _, port, err := net.SplitHostPort(c.Listen); err == nil && port != "443" {
@@ -120,13 +125,9 @@ func run(cfg config) error {
 	if err != nil {
 		return err
 	}
-	saved := make(chan struct{})
-	go func() { rooms.saveLoop(ctx.Done()); close(saved) }()
-
 	livekitURL := cfg.LiveKitURL
 	if livekitURL == "" {
 		livekitURL = fmt.Sprintf("http://127.0.0.1:%d", cfg.Ports.Signal)
-		go superviseLiveKit(ctx, cfg.LiveKitBin, cfg.DataDir, livekitConfig(keys, cfg.Ports, cfg.MaxRoomSize))
 	}
 	target, err := url.Parse(livekitURL)
 	if err != nil {
@@ -151,11 +152,6 @@ func run(cfg config) error {
 		}
 		httpServer.TLSConfig = manager.TLSConfig()
 		redirect = &http.Server{Addr: ":80", Handler: manager.HTTPHandler(nil), ReadHeaderTimeout: 10 * time.Second}
-		go func() {
-			if err := redirect.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				slog.Error("port 80 is needed for Let's Encrypt", "error", err)
-			}
-		}()
 	} else {
 		var tlsConfig *tls.Config
 		tlsConfig, srv.fingerprint, err = selfSignedTLS(filepath.Join(cfg.DataDir, "tls"), hostOnly(cfg.PublicHost))
@@ -164,6 +160,28 @@ func run(cfg config) error {
 		}
 		httpServer.TLSConfig = tlsConfig
 	}
+
+	var admin *http.Server
+	if cfg.AdminPort != 0 {
+		admin, err = srv.startAdmin(target)
+		if err != nil {
+			return fmt.Errorf("start admin panel: %w", err)
+		}
+		defer admin.Close()
+	}
+	if redirect != nil {
+		go func() {
+			if err := redirect.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				slog.Error("port 80 is needed for Let's Encrypt", "error", err)
+			}
+		}()
+	}
+	if cfg.LiveKitURL == "" {
+		go superviseLiveKit(ctx, cfg.LiveKitBin, cfg.DataDir, livekitConfig(keys, cfg.Ports, cfg.MaxRoomSize))
+	}
+	saveStop, saved := make(chan struct{}), make(chan struct{})
+	go func() { rooms.saveLoop(saveStop); close(saved) }()
+	defer func() { close(saveStop); <-saved }()
 
 	slog.Info("couchline-server started", "version", version, "listen", cfg.Listen, "rooms", rooms.count())
 	link := srv.serverLink()
@@ -175,11 +193,9 @@ func run(cfg config) error {
 	}
 	served := make(chan error, 1)
 	go func() { served <- httpServer.ListenAndServeTLS("", "") }()
+	var serveErr error
 	select {
-	case err := <-served:
-		stop()
-		<-saved
-		return err
+	case serveErr = <-served:
 	case <-ctx.Done():
 	}
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -188,8 +204,10 @@ func run(cfg config) error {
 	if redirect != nil {
 		redirect.Shutdown(shutdown)
 	}
-	<-saved
-	return nil
+	if admin != nil {
+		admin.Shutdown(shutdown)
+	}
+	return serveErr
 }
 
 func hostOnly(hostPort string) string {

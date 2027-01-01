@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Name}} · Couchline admin</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell masthead">
+      <span class="brand"><span class="couch" aria-hidden="true"><span></span><span></span></span>Couchline</span>
+      <form method="post" action="/logout"><button class="secondary" type="submit">Sign out</button></form>
+    </div>
+  </header>
+  <main class="shell">
+    <div class="overview">
+      <div>
+        <h1>{{.Name}}</h1>
+        <p class="muted"><span class="host">{{.Host}}</span> · {{.Version}}</p>
+      </div>
+      <a class="button" href="/">Refresh</a>
+    </div>
+    <dl class="stats">
+      <div><dt>Saved rooms</dt><dd>{{.RoomCount}} <small>/ {{.MaxRooms}}</small></dd></div>
+      <div><dt>Occupied rooms</dt><dd>{{if .LiveKitOK}}{{.ActiveRooms}}{{else}}<small>Unavailable</small>{{end}}</dd></div>
+      <div><dt>People connected</dt><dd>{{if .LiveKitOK}}{{.Participants}}{{else}}<small>Unavailable</small>{{end}}</dd></div>
+    </dl>
+    {{if not .LiveKitOK}}<p class="notice">LiveKit activity is unavailable. Saved rooms and invite management are still available.</p>{{end}}
+    <section class="server-link" aria-labelledby="share-title">
+      <label id="share-title" for="server-link">Server link</label>
+      <input id="server-link" readonly value="{{.ServerLink}}" spellcheck="false">
+    </section>
+    <section aria-labelledby="rooms-title">
+      <div class="section-heading">
+        <h2 id="rooms-title">Rooms</h2>
+        <span class="muted">Up to {{.MaxRoomSize}} people per room</span>
+      </div>
+      {{if .Deleted}}<p class="notice success" role="status">Room deleted.</p>{{end}}
+      {{if .Rooms}}
+      {{$view := .}}
+      <ul class="rooms">
+        {{range .Rooms}}
+        <li>
+          <div class="room-row">
+            <span class="room-name">{{.Label}}</span>
+            <span class="room-date">Last used {{.LastUsed}} UTC</span>
+            <span class="presence{{if .Participants}} occupied{{end}}">
+              {{if $view.LiveKitOK}}{{if .Participants}}{{.Participants}} connected{{else}}Empty{{end}}{{else}}Unknown{{end}}
+            </span>
+            <form method="post" action="/delete-room">
+              <input type="hidden" name="room" value="{{.ID}}">
+              <input type="hidden" name="page" value="{{$view.Page}}">
+              <button class="danger" aria-label="Delete {{.Label}}" type="submit">Delete room</button>
+            </form>
+          </div>
+          <details class="invite">
+            <summary>Room invite</summary>
+            <div class="room-details">
+              <input aria-label="Invite link for {{.Label}}" readonly value="{{.Invite}}" spellcheck="false">
+            </div>
+          </details>
+        </li>
+        {{end}}
+      </ul>
+      {{if gt .Pages 1}}
+      <nav class="pagination" aria-label="Room pages">
+        {{if .Previous}}<a href="/?page={{.Previous}}">Previous</a>{{end}}
+        <span class="muted">Page {{.Page}} of {{.Pages}}</span>
+        {{if .Next}}<a href="/?page={{.Next}}">Next</a>{{end}}
+      </nav>
+      {{end}}
+      {{else}}
+      <p class="empty">No saved rooms. Rooms appear here when someone creates one in Couchline.</p>
+      {{end}}
+    </section>
+  </main>
+</body>
+</html>

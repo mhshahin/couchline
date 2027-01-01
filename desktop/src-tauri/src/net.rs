@@ -20,8 +20,13 @@ use crate::links::ServerAddress;
 pub enum NetError {
     #[error("Could not reach the server. Check the address and your connection.")]
     Unreachable,
-    #[error("{0}")]
-    Server(String),
+    #[error("{message}")]
+    Server {
+        status: reqwest::StatusCode,
+        message: String,
+    },
+    #[error("This room is no longer available. Ask for a new invite or start a new room.")]
+    RoomMissing,
     #[error("The server's certificate does not match the link. Ask the owner for a new link.")]
     WrongCertificate,
     #[error("This is not a Couchline server, or it runs an incompatible version.")]
@@ -177,11 +182,15 @@ impl Api {
             return reply.json().await.map_err(|_| NetError::NotCouchline);
         }
         match reply.json::<ErrorReply>().await {
-            Ok(body) => Err(NetError::Server(body.error)),
+            Ok(body) => Err(NetError::Server {
+                status,
+                message: body.error,
+            }),
             Err(_) if status == reqwest::StatusCode::NOT_FOUND => Err(NetError::NotCouchline),
-            Err(_) => Err(NetError::Server(format!(
-                "The server answered with an error ({status})."
-            ))),
+            Err(_) => Err(NetError::Server {
+                status,
+                message: format!("The server answered with an error ({status})."),
+            }),
         }
     }
 
@@ -210,7 +219,14 @@ impl Api {
                     .post(format!("{}/api/join", self.base))
                     .json(&body),
             )
-            .await?;
+            .await
+            .map_err(|error| match error {
+                NetError::Server {
+                    status: reqwest::StatusCode::NOT_FOUND,
+                    ..
+                } => NetError::RoomMissing,
+                other => other,
+            })?;
         Ok(joined.token)
     }
 }

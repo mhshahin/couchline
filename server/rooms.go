@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
@@ -97,6 +98,31 @@ func (s *roomStore) count() int {
 	return len(s.rooms)
 }
 
+func (s *roomStore) snapshot() map[string]roomRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rooms := make(map[string]roomRecord, len(s.rooms))
+	for id, room := range s.rooms {
+		rooms[id] = *room
+	}
+	return rooms
+}
+
+func (s *roomStore) revoke(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	room, ok := s.rooms[id]
+	if !ok {
+		return nil
+	}
+	delete(s.rooms, id)
+	if err := s.saveLocked(); err != nil {
+		s.rooms[id] = room
+		return err
+	}
+	return nil
+}
+
 func (s *roomStore) prune() {
 	cutoff := s.now().Add(-s.expiry)
 	for id, room := range s.rooms {
@@ -122,7 +148,9 @@ func (s *roomStore) saveLoop(stop <-chan struct{}) {
 	for {
 		select {
 		case <-stop:
-			s.save()
+			if err := s.save(); err != nil {
+				slog.Error("could not save rooms", "error", err)
+			}
 			return
 		case <-ticker.C:
 			s.mu.Lock()
@@ -131,19 +159,23 @@ func (s *roomStore) saveLoop(stop <-chan struct{}) {
 		case <-s.persist:
 			time.Sleep(3 * time.Second)
 		}
-		s.save()
+		if err := s.save(); err != nil {
+			slog.Error("could not save rooms", "error", err)
+		}
 	}
 }
 
 func (s *roomStore) save() error {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if !s.dirty {
-		s.mu.Unlock()
 		return nil
 	}
+	return s.saveLocked()
+}
+
+func (s *roomStore) saveLocked() error {
 	data, err := json.Marshal(s.rooms)
-	s.dirty = false
-	s.mu.Unlock()
 	if err != nil {
 		return err
 	}
@@ -159,5 +191,9 @@ func (s *roomStore) save() error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), s.path)
+	if err := os.Rename(tmp.Name(), s.path); err != nil {
+		return err
+	}
+	s.dirty = false
+	return nil
 }

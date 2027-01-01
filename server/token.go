@@ -18,6 +18,7 @@ type videoGrant struct {
 	CanPublishData bool   `json:"canPublishData"`
 	// Only microphone audio; no camera or screen share in Couchline rooms.
 	CanPublishSources []string `json:"canPublishSources"`
+	RoomList          bool     `json:"roomList,omitempty"`
 }
 
 type tokenClaims struct {
@@ -30,13 +31,17 @@ type tokenClaims struct {
 }
 
 func signToken(apiKey, apiSecret, room, identity, name string, now time.Time, ttl time.Duration) (string, error) {
-	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
-	payload, err := json.Marshal(tokenClaims{
+	return signClaims(apiSecret, tokenClaims{
 		Issuer: apiKey, Subject: identity, Name: name,
 		NotBefore: now.Add(-time.Minute).Unix(), Expires: now.Add(ttl).Unix(),
 		Video: videoGrant{Room: room, RoomJoin: true, CanPublish: true, CanSubscribe: true,
 			CanPublishData: true, CanPublishSources: []string{"microphone"}},
 	})
+}
+
+func signClaims(apiSecret string, claims tokenClaims) (string, error) {
+	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
+	payload, err := json.Marshal(claims)
 	if err != nil {
 		return "", err
 	}

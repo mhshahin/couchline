@@ -5,6 +5,7 @@
 #   curl -fsSL https://<your release host>/install.sh | sudo sh -s -- --public-host 203.0.113.5
 #
 # Re-running it updates the binaries and keeps keys, certificates and rooms.
+# --admin-port PORT enables the admin panel on loopback.
 set -eu
 
 COUCHLINE_REPO=${COUCHLINE_REPO:-}            # owner/name on GitHub, set by the release workflow
@@ -13,13 +14,14 @@ LIVEKIT_VERSION=${LIVEKIT_VERSION:-1.14.0}
 PREFIX=/opt/couchline
 DATA=/var/lib/couchline
 
-domain="" public_host="" name="" turn_port=443
+domain="" public_host="" name="" turn_port=443 admin_port=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --domain) domain=$2; shift 2 ;;
         --public-host) public_host=$2; shift 2 ;;
         --name) name=$2; shift 2 ;;
         --turn-udp-port) turn_port=$2; shift 2 ;;
+        --admin-port) admin_port=${2:-}; shift 2 ;;
         --repo) COUCHLINE_REPO=$2; shift 2 ;;
         -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -27,6 +29,10 @@ while [ $# -gt 0 ]; do
 done
 
 fail() { echo "Error: $*" >&2; exit 1; }
+case "$admin_port" in
+    ''|*[!0-9]*) fail "--admin-port must be between 0 and 65535." ;;
+esac
+[ "${#admin_port}" -le 5 ] && [ "$admin_port" -le 65535 ] || fail "--admin-port must be between 0 and 65535."
 [ "$(id -u)" -eq 0 ] || fail "run as root (sudo)."
 command -v systemctl >/dev/null || fail "systemd is required."
 [ -n "$COUCHLINE_REPO" ] || fail "set --repo owner/name (the GitHub repository with Couchline releases)."
@@ -81,6 +87,8 @@ else
 fi
 name_arg=""
 [ -n "$name" ] && name_arg="-name '$(printf %s "$name" | sed "s/'//g")'"
+admin_arg=""
+[ "$admin_port" -gt 0 ] && admin_arg=" -admin-port $admin_port"
 
 cat > /etc/systemd/system/couchline.service <<EOF
 [Unit]
@@ -91,7 +99,7 @@ Wants=network-online.target
 [Service]
 User=couchline
 Group=couchline
-ExecStart=$PREFIX/bin/couchline-server $host_args $name_arg -data $DATA -livekit-bin $PREFIX/bin/livekit-server -turn-udp-port $turn_port
+ExecStart=$PREFIX/bin/couchline-server $host_args $name_arg -data $DATA -livekit-bin $PREFIX/bin/livekit-server -turn-udp-port $turn_port$admin_arg
 Restart=always
 RestartSec=2
 AmbientCapabilities=CAP_NET_BIND_SERVICE

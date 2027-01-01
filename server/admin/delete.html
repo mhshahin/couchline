@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Delete room · Couchline admin</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="shell auth-shell">
+    <div class="brand"><span class="couch" aria-hidden="true"><span></span><span></span></span>Couchline</div>
+    <section class="auth-card" aria-labelledby="delete-title">
+      <h1 id="delete-title">Delete {{.Room.Label}}?</h1>
+      <p class="muted">The invite will stop working. People already connected can stay until they leave.</p>
+      <form class="actions" method="post" action="/delete-room">
+        <input type="hidden" name="room" value="{{.Room.ID}}">
+        <input type="hidden" name="page" value="{{.Page}}">
+        <input type="hidden" name="confirm" value="1">
+        <a class="button secondary" href="/?page={{.Page}}">Cancel</a>
+        <button class="danger" type="submit">Delete room</button>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

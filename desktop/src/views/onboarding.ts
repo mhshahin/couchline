@@ -3,7 +3,7 @@ import { busy, h, mark } from "../dom";
 import { nav, openLink } from "../main";
 
 /** First run: a name, then a server. One question at a time. */
-export function onboardingScreen(settings: Settings): HTMLElement {
+export function onboardingScreen(settings: Settings, afterName?: () => Promise<void>): HTMLElement {
   const needsName = !settings.name;
   const error = h("p", { class: "error", role: "alert" });
 
@@ -22,14 +22,14 @@ export function onboardingScreen(settings: Settings): HTMLElement {
   const form = h(
     "form",
     { class: "stack", novalidate: true },
-    h("label", { for: "field" }, needsName ? "Your name" : "Server link or address"),
+    h("label", { for: "field" }, needsName ? "Your name" : "Server link, room invite, or address"),
     field,
     h(
       "p",
       { class: "hint" },
       needsName
         ? "Friends see this in rooms."
-        : "Paste the link from your server's page. Running your own server? Type its address.",
+        : "Paste a room invite to join a friend, or add a server to start a room.",
     ),
     error,
     submit,
@@ -48,6 +48,10 @@ export function onboardingScreen(settings: Settings): HTMLElement {
       await busy(submit, needsName ? "Saving…" : "Checking server…", async () => {
         if (needsName) {
           await api.setName(value);
+          if (afterName) {
+            await afterName();
+            return;
+          }
         } else if (value.startsWith("couchline://join")) {
           await openLink(value);
           return;
