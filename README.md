@@ -83,10 +83,10 @@ To reuse the same invite after reopening Couchline, choose **Rejoin room** on yo
 
 ### YouTube
 
-Each person needs the Couchline browser extension. Download `couchline-browser-extension.zip` from the [latest release](https://github.com/mhshahin/couchline/releases/latest) and unpack it.
+Each person needs the Couchline browser extension.
 
-- Chrome: open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and choose the folder.
-- Firefox: open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on...** and choose `manifest.json`. Firefox removes temporary add-ons when it quits, so you have to load it again next time.
+- Firefox: install [Couchline from Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/couchline/).
+- Chrome: download `couchline-browser-extension.zip` from the [latest release](https://github.com/mhshahin/couchline/releases/latest) and unpack it. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and choose the folder.
 
 ## Run a server
 
