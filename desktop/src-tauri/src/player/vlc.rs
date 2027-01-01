@@ -9,7 +9,7 @@ use serde::Deserialize;
 use tokio::process::{Child, Command};
 
 use super::PlayerError;
-use crate::sync::{PlayState, Status};
+use crate::sync::{PlayState, Status, valid_rate};
 
 pub struct Vlc {
     child: Child,
@@ -27,6 +27,7 @@ struct VlcStatus {
     position: f64,
     #[serde(default)]
     time: f64,
+    rate: Option<f64>,
 }
 
 /// Where VLC usually lives; `COUCHLINE_VLC` overrides.
@@ -139,6 +140,7 @@ impl Vlc {
             state,
             t,
             length: s.length,
+            rate: s.rate.and_then(valid_rate),
         })
     }
 
@@ -150,6 +152,12 @@ impl Vlc {
 
     pub async fn play(&self) -> Result<(), PlayerError> {
         self.request(&[("command", "pl_forceresume")])
+            .await
+            .map(drop)
+    }
+
+    pub async fn set_rate(&self, rate: f64) -> Result<(), PlayerError> {
+        self.request(&[("command", "rate"), ("val", &rate.to_string())])
             .await
             .map(drop)
     }

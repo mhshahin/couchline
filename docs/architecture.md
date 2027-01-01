@@ -44,7 +44,7 @@ browser extension (YouTube tab)
 
 ## Sync protocol (data packets, topic `sync`)
 
-Messages: `{type: "sync", state, t, sent, reason}` and `{type: "hello"}`. Groups add:
+Messages: `{type: "sync", state, t, sent, reason, rate}` and `{type: "hello"}`. `rate` is the playback speed (1 is normal); changing it sends `reason: "rate"`. Older apps leave `rate` out, and the receiver then keeps its own speed. Groups add:
 
 - A newcomer sends `{type: "state-request"}`. Only the participant who joined earliest among the others answers, so 7 peers do not all seek the newcomer.
 - After an ad ends, the player sends `state-request` instead of a play event.

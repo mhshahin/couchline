@@ -1,5 +1,5 @@
 // Reads the YouTube player's state a few times per second and applies the
-// play/pause/seek commands the Couchline app sends back.
+// play/pause/seek/speed commands the Couchline app sends back.
 (() => {
   const api = globalThis.browser ?? globalThis.chrome;
   const INTERVAL = 250;
@@ -28,7 +28,7 @@
       state,
       t: state === "ad" || !video ? 0 : video.currentTime,
       length: state === "ad" ? 0 : length,
-      video: videoId(),
+      rate: video?.playbackRate ?? 1,
       focused: document.visibilityState === "visible" && document.hasFocus(),
     };
   }
@@ -89,6 +89,7 @@
     if (command.cmd === "pause") video.pause();
     else if (command.cmd === "play") play(box, video);
     else if (command.cmd === "seek" && Number.isFinite(command.t)) video.currentTime = command.t;
+    else if (command.cmd === "rate" && command.rate >= 0.0625 && command.rate <= 16) video.playbackRate = command.rate;
   }
 
   const timer = setInterval(async () => {

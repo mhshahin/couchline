@@ -11,6 +11,11 @@ const PLAY_TOLERANCE: f64 = 1.0;
 const RESYNC_TOLERANCE: f64 = 0.3;
 const PAUSE_TOLERANCE: f64 = 0.15;
 const MAX_AGE: f64 = 120.0;
+/// Relative, because VLC rounds speeds: 1.5 becomes 1.5015 and 7 becomes 7.042.
+const RATE_TOLERANCE: f64 = 0.01;
+/// Players may restore their own speed just after an ad. That is not the user
+/// changing it, and our position is still behind the group's.
+const RATE_QUIET_AFTER_AD: f64 = 1.5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -26,6 +31,18 @@ pub struct Status {
     pub state: PlayState,
     pub t: f64,
     pub length: f64,
+    /// Playback speed, 1.0 being normal. `None` when the player does not say
+    /// (an older browser extension).
+    pub rate: Option<f64>,
+}
+
+fn rate_differs(a: f64, b: f64) -> bool {
+    (a - b).abs() > RATE_TOLERANCE * b
+}
+
+/// A speed players can use, or `None` for nonsense.
+pub fn valid_rate(rate: f64) -> Option<f64> {
+    (0.0625..=16.0).contains(&rate).then_some(rate)
 }
 
 /// Sent on the LiveKit data channel, topic [`TOPIC`]. The sender's identity
@@ -38,6 +55,9 @@ pub enum Message {
         t: f64,
         sent: f64,
         reason: String,
+        /// Missing from older apps: keep the local speed then.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rate: Option<f64>,
     },
     StateRequest {
         reason: String,
@@ -59,6 +79,7 @@ pub enum Command {
     Pause,
     Play,
     Seek(f64),
+    Rate(f64),
 }
 
 #[derive(Debug, Default)]
@@ -66,6 +87,7 @@ pub struct Syncer {
     last: Option<(Status, f64)>,
     pending_seek: Option<f64>,
     suppress_until: f64,
+    rate_quiet_until: f64,
 }
 
 impl Syncer {
@@ -79,6 +101,7 @@ impl Syncer {
         }
         if prev.state == PlayState::Ad {
             // Our ad ended while the others kept watching: ask where they are.
+            self.rate_quiet_until = now + RATE_QUIET_AFTER_AD;
             return Some(Message::StateRequest {
                 reason: "catch-up".into(),
             });
@@ -92,8 +115,15 @@ impl Syncer {
             };
             return Some(sync_message(s, wall, reason));
         }
+        if now >= self.rate_quiet_until
+            && let (Some(rate), Some(before)) = (s.rate, prev.rate)
+            && rate_differs(rate, before)
+        {
+            self.pending_seek = None;
+            return Some(sync_message(s, wall, "rate"));
+        }
         let elapsed = if s.state == PlayState::Playing {
-            now - prev_now
+            (now - prev_now) * s.rate.unwrap_or(1.0).max(1.0)
         } else {
             0.0
         };
@@ -118,6 +148,7 @@ impl Syncer {
             t,
             sent,
             reason,
+            rate,
         } = msg
         else {
             return Vec::new();
@@ -126,13 +157,20 @@ impl Syncer {
         if age > MAX_AGE || !t.is_finite() {
             return Vec::new();
         }
+        let rate = rate.and_then(valid_rate);
         // The sender kept playing while the message travelled.
         let target = if *state == PlayState::Playing && age > 0.0 {
-            t + age
+            t + age * rate.unwrap_or(1.0)
         } else {
             *t
         };
         let mut commands = Vec::new();
+        if matches!(local.state, PlayState::Playing | PlayState::Paused)
+            && let (Some(rate), Some(current)) = (rate, local.rate)
+            && rate_differs(rate, current)
+        {
+            commands.push(Command::Rate(rate));
+        }
         match (local.state, state) {
             (PlayState::Ad | PlayState::Idle, _) => return commands,
             (_, PlayState::Paused) => {
@@ -144,7 +182,7 @@ impl Syncer {
                 }
             }
             (_, PlayState::Playing) => {
-                let tolerance = if reason == "play" || reason == "seek" {
+                let tolerance = if matches!(reason.as_str(), "play" | "seek" | "rate") {
                     PLAY_TOLERANCE
                 } else {
                     RESYNC_TOLERANCE
@@ -174,9 +212,20 @@ impl Syncer {
 /// One activity line for a sync message, or `None` when it is not worth
 /// showing. `who` is the sender's name, or `None` for this person.
 pub fn describe(message: &Message, who: Option<&str>) -> Option<String> {
-    let Message::Sync { t, reason, .. } = message else {
+    let Message::Sync {
+        t, reason, rate, ..
+    } = message
+    else {
         return None;
     };
+    if reason == "rate" {
+        // Two decimals at most: 1.5x, 2x.
+        let speed = (rate.and_then(valid_rate)? * 100.0).round() / 100.0;
+        return Some(match who {
+            None => format!("You set the speed to {speed}x"),
+            Some(name) => format!("{name} set the speed to {speed}x"),
+        });
+    }
     let at = clock(*t);
     let line = match (reason.as_str(), who) {
         ("play", None) => format!("You played at {at}"),
@@ -210,6 +259,7 @@ fn sync_message(s: Status, wall: f64, reason: &str) -> Message {
         t: s.t,
         sent: wall,
         reason: reason.into(),
+        rate: s.rate,
     }
 }
 
@@ -237,7 +287,96 @@ mod tests {
             state,
             t,
             length: 600.0,
+            rate: Some(1.0),
         }
+    }
+
+    fn at_rate(state: PlayState, t: f64, rate: f64) -> Status {
+        Status {
+            rate: Some(rate),
+            ..st(state, t)
+        }
+    }
+
+    #[test]
+    fn speed_changes_are_broadcast_once() {
+        let mut s = Syncer::default();
+        s.observe(st(PlayState::Playing, 10.0), 0.0, 1000.0);
+        let msg = s
+            .observe(at_rate(PlayState::Playing, 10.3, 2.0), 0.25, 1000.25)
+            .unwrap();
+        assert!(
+            matches!(msg, Message::Sync { rate: Some(2.0), ref reason, .. } if reason == "rate")
+        );
+        assert_eq!(
+            describe(&msg, Some("Sam")).unwrap(),
+            "Sam set the speed to 2x"
+        );
+        // Playing fast is not a seek, even when polls are far apart.
+        let mut s = Syncer::default();
+        s.observe(at_rate(PlayState::Playing, 10.0, 4.0), 0.0, 1000.0);
+        s.observe(at_rate(PlayState::Playing, 18.0, 4.0), 2.0, 1002.0);
+        assert_eq!(
+            s.observe(at_rate(PlayState::Playing, 22.0, 4.0), 3.0, 1003.0),
+            None
+        );
+    }
+
+    #[test]
+    fn remote_speed_is_applied_without_echo() {
+        let remote = |rate| Message::Sync {
+            state: PlayState::Playing,
+            t: 50.0,
+            sent: 999.0,
+            reason: "rate".into(),
+            rate,
+        };
+        let mut s = Syncer::default();
+        // One second of travel at 2x is two seconds of video.
+        let commands = s.apply(
+            &remote(Some(2.0)),
+            st(PlayState::Playing, 20.0),
+            10.0,
+            1000.0,
+        );
+        assert_eq!(commands, vec![Command::Rate(2.0), Command::Seek(52.0)]);
+        s.observe(st(PlayState::Playing, 52.0), 10.1, 1000.1);
+        s.observe(at_rate(PlayState::Playing, 52.3, 2.0), 10.35, 1000.35);
+        assert_eq!(
+            s.observe(at_rate(PlayState::Playing, 55.0, 2.0), 11.7, 1001.7),
+            None
+        );
+        // VLC's rounding does not count as a different speed.
+        assert_eq!(
+            Syncer::default().apply(
+                &remote(Some(7.0)),
+                at_rate(PlayState::Playing, 57.0, 7.042),
+                10.0,
+                1000.0,
+            ),
+            vec![]
+        );
+        // Older apps send no speed, and nonsense is ignored: keep ours.
+        for rate in [None, Some(0.0), Some(-1.0), Some(f64::NAN), Some(1e9)] {
+            let commands = Syncer::default().apply(
+                &remote(rate),
+                at_rate(PlayState::Playing, 51.0, 1.5),
+                10.0,
+                1000.0,
+            );
+            assert_eq!(commands, vec![], "{rate:?}");
+        }
+    }
+
+    #[test]
+    fn speed_restored_after_an_ad_is_not_broadcast() {
+        let mut s = Syncer::default();
+        s.observe(st(PlayState::Ad, 0.0), 0.0, 1000.0);
+        s.observe(st(PlayState::Playing, 40.0), 0.25, 1000.25);
+        assert_eq!(
+            s.observe(at_rate(PlayState::Playing, 40.3, 2.0), 0.5, 1000.5),
+            None
+        );
     }
 
     #[test]
@@ -265,6 +404,7 @@ mod tests {
             t: 50.0,
             sent: 999.0,
             reason: "play".into(),
+            rate: None,
         };
         let commands = s.apply(&msg, st(PlayState::Paused, 20.0), 10.0, 1000.0);
         assert_eq!(commands, vec![Command::Seek(51.0), Command::Play]);
@@ -283,6 +423,7 @@ mod tests {
             t,
             sent: 0.0,
             reason: reason.into(),
+            rate: None,
         };
         assert_eq!(
             describe(&msg("pause", 3723.4), Some("Sam")).unwrap(),
@@ -324,6 +465,7 @@ mod tests {
             t: 5.0,
             sent: 1000.0,
             reason: "pause".into(),
+            rate: None,
         };
         assert!(
             s.apply(&remote, st(PlayState::Ad, 0.0), 1.0, 1000.0)
@@ -339,6 +481,7 @@ mod tests {
             t: 5.0,
             sent: 0.0,
             reason: "pause".into(),
+            rate: None,
         };
         assert!(
             s.apply(&msg, st(PlayState::Playing, 20.0), 1.0, 1000.0)
@@ -361,11 +504,18 @@ mod tests {
             t: 1.5,
             sent: 2.0,
             reason: "seek".into(),
+            rate: Some(1.25),
         };
         assert_eq!(
             serde_json::to_string(&msg).unwrap(),
-            r#"{"type":"sync","state":"playing","t":1.5,"sent":2.0,"reason":"seek"}"#
+            r#"{"type":"sync","state":"playing","t":1.5,"sent":2.0,"reason":"seek","rate":1.25}"#
         );
+        // From an app that does not know about speed.
+        let old: Message = serde_json::from_str(
+            r#"{"type":"sync","state":"playing","t":1.5,"sent":2.0,"reason":"seek"}"#,
+        )
+        .unwrap();
+        assert!(matches!(old, Message::Sync { rate: None, .. }));
         let req: Message =
             serde_json::from_str(r#"{"type":"state-request","reason":"join"}"#).unwrap();
         assert_eq!(

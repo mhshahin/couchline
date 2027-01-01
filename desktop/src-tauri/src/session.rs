@@ -585,12 +585,20 @@ impl Session {
             };
             playback.syncer.current(status, wall())
         };
-        if let Some(Message::Sync { state, t, sent, .. }) = message {
+        if let Some(Message::Sync {
+            state,
+            t,
+            sent,
+            rate,
+            ..
+        }) = message
+        {
             self.send(&Message::Sync {
                 state,
                 t,
                 sent,
                 reason: "resync".into(),
+                rate,
             })
             .await;
         }

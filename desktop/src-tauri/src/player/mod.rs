@@ -39,11 +39,13 @@ impl Player {
             (Player::Vlc(vlc), Command::Pause) => vlc.pause().await,
             (Player::Vlc(vlc), Command::Play) => vlc.play().await,
             (Player::Vlc(vlc), Command::Seek(t)) => vlc.seek(t, length).await,
+            (Player::Vlc(vlc), Command::Rate(rate)) => vlc.set_rate(rate).await,
             (Player::Browser(b), command) => {
                 match command {
                     Command::Pause => b.pause(),
                     Command::Play => b.play(),
                     Command::Seek(t) => b.seek(t),
+                    Command::Rate(rate) => b.set_rate(rate),
                 }
                 Ok(())
             }

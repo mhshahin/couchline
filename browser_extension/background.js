@@ -1,5 +1,5 @@
 // Relays player reports from the YouTube tab to the Couchline app on this
-// laptop, and hands the app's play/pause/seek commands back to the tab.
+// laptop, and hands the app's play/pause/seek/speed commands back to the tab.
 // Requests go from here, not the page, so YouTube's CORS and local-network
 // rules do not apply; the host permission covers 127.0.0.1.
 const api = globalThis.browser ?? globalThis.chrome;
@@ -28,7 +28,7 @@ api.runtime.onMessage.addListener((report, sender, sendResponse) => {
   fetch(BRIDGE, {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Couchline": "1" },
-    body: JSON.stringify({ state: report.state, t: report.t, length: report.length, video: report.video }),
+    body: JSON.stringify({ state: report.state, t: report.t, length: report.length, rate: report.rate }),
   })
     .then((reply) => (reply.ok ? reply.json() : Promise.reject(reply.status)))
     .then((data) => {

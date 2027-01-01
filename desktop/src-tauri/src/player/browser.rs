@@ -16,7 +16,7 @@ use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
 use super::PlayerError;
-use crate::sync::{PlayState, Status};
+use crate::sync::{PlayState, Status, valid_rate};
 
 pub const BRIDGE_PORT: u16 = 47480;
 const STALE: Duration = Duration::from_secs(2);
@@ -39,6 +39,8 @@ struct Report {
     t: f64,
     #[serde(default)]
     length: f64,
+    /// Missing from extensions before 0.1.2.
+    rate: Option<f64>,
 }
 
 /// Only the extension may talk to the bridge. Web pages cannot send the custom
@@ -84,6 +86,7 @@ async fn report(
             state,
             t: report.t,
             length: report.length,
+            rate: report.rate.and_then(valid_rate),
         },
         Instant::now(),
     ));
@@ -131,6 +134,10 @@ impl BrowserBridge {
 
     pub fn seek(&self, t: f64) {
         self.queue(json!({ "cmd": "seek", "t": t.max(0.0) }));
+    }
+
+    pub fn set_rate(&self, rate: f64) {
+        self.queue(json!({ "cmd": "rate", "rate": rate }));
     }
 }
 
